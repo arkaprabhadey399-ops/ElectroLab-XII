@@ -38,13 +38,15 @@ def make_time_series_chart(
         template="plotly_dark",
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        xaxis_title="Simulation Time (s)",
+        xaxis_title="Experiment Time (s)",
         yaxis_title=y_label,
         height=340,
         margin=dict(l=20, r=20, t=55, b=30),
         hovermode="x unified",
         showlegend=False,
     )
+
+    
 
     fig.update_xaxes(
         showgrid=True,

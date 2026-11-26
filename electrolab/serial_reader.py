@@ -30,11 +30,17 @@ class NanoSerialReader:
         baudrate: int = 115200,
         timeout_s: float = 2.0,
         connection=None,
+        expected_source: str = "ARDUINO_MOCK",
     ):
         self.port = port
         self.baudrate = baudrate
         self.timeout_s = timeout_s
         self.connection = connection
+        if expected_source not in ("ARDUINO_MOCK", "ARDUINO_LIVE"):
+            raise ValueError("Unsupported Arduino source.")
+
+        self.expected_source = expected_source
+        
 
         self.previous_sequence = None
         self.previous_uptime = None
@@ -87,13 +93,17 @@ class NanoSerialReader:
                     message=packet.code,
                 )
 
-            # This receiver accepts only mock data.
+            # Accept only the explicitly selected Arduino source.
+            expected_simulated = (
+                self.expected_source == "ARDUINO_MOCK"
+            )
+
             if (
-                envelope.get("source") != "ARDUINO_MOCK"
-                or envelope.get("simulated") is not True
+                envelope.get("source") != self.expected_source
+                or envelope.get("simulated") is not expected_simulated
             ):
                 raise ValueError(
-                    "Packet must be explicitly marked ARDUINO_MOCK."
+                    f"Packet source does not match {self.expected_source}."
                 )
 
             continuous = (

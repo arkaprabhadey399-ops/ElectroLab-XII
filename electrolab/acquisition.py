@@ -30,6 +30,7 @@ class NanoAcquisition:
         port: str = "COM3",
         reader: SerialReaderProtocol | None = None,
         max_queue_size: int = 200,
+        expected_source: str = "ARDUINO_MOCK",
     ):
         self.reader: SerialReaderProtocol = (
             reader
@@ -38,6 +39,7 @@ class NanoAcquisition:
                 port=port,
                 baudrate=115200,
                 timeout_s=1.5,
+                expected_source=expected_source,
             )
         )
 

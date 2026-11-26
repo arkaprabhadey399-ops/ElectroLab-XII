@@ -69,9 +69,20 @@ if "stopped" not in st.session_state:
 
 if "mock_bridge" not in st.session_state:
     st.session_state.mock_bridge = ArduinoMockBridge()
+if "live_bridge" not in st.session_state:
+    st.session_state.live_bridge = ArduinoMockBridge(
+        source="ARDUINO_LIVE"
+    )
+
 
 if "nano_acquisition" not in st.session_state:
     st.session_state.nano_acquisition = None
+
+def active_arduino_bridge():
+    if st.session_state.measurement_mode == "Live Arduino Mode":
+        return st.session_state.live_bridge
+
+    return st.session_state.mock_bridge
 
 
 def release_nano_acquisition():
@@ -91,6 +102,8 @@ def reset_experiment():
 
     # Reset Arduino scientific processing.
     st.session_state.mock_bridge.reset()
+    st.session_state.live_bridge.reset()
+
 
     """Reset simulation and measurement history."""
     st.session_state.simulator = ElectroplatingSimulator()
@@ -129,14 +142,8 @@ def start_or_resume():
     port: str = ""
 
 
-    # Physical sensor integration is not yet verified.
-    if selected_mode == "Live Arduino Mode":
-        st.session_state.log_error = (
-            "Live INA219 mode is not enabled."
-        )
-        return
 
-    if selected_mode == "Arduino Mock Mode":
+    if selected_mode in ("Arduino Mock Mode", "Live Arduino Mode"):
         port = st.session_state.serial_port.strip()
 
         if not port:
@@ -159,17 +166,25 @@ def start_or_resume():
     if selected_mode == "Simulation Mode":
         st.session_state.integrator.start()
 
-    elif selected_mode == "Arduino Mock Mode":
-        st.session_state.mock_bridge.resume()
+    elif selected_mode in ("Arduino Mock Mode", "Live Arduino Mode"):
+        bridge = active_arduino_bridge()
+        bridge.resume()
+
+        expected_source = (
+            "ARDUINO_LIVE"
+            if selected_mode == "Live Arduino Mode"
+            else "ARDUINO_MOCK"
+        )
 
         acquisition = NanoAcquisition(
-            port=port, 
+            port=port,
+            expected_source=expected_source,
         )
 
         try:
             acquisition.start()
         except RuntimeError as exc:
-            st.session_state.mock_bridge.pause()
+            bridge.pause()
             st.session_state.log_error = str(exc)
             return
 
@@ -188,9 +203,9 @@ def pause_experiment():
     if selected_mode == "Simulation Mode":
         st.session_state.integrator.pause()
 
-    elif selected_mode == "Arduino Mock Mode":
+    elif selected_mode in ("Arduino Mock Mode", "Live Arduino Mode"):
         release_nano_acquisition()
-        st.session_state.mock_bridge.pause()
+        active_arduino_bridge().pause()
 
     st.session_state.running = False
 
@@ -235,10 +250,12 @@ with st.sidebar:
     serial_port = st.text_input(
         "Arduino Serial Port",
         value="COM3",
-        disabled=mode != "Arduino Mock Mode",
+        disabled=mode == "Simulation Mode",
         help="Example: COM3. Check Device Manager for your Nano's port.",
         key="serial_port",
     )
+
+
 
     if mode == "Arduino Mock Mode":
         st.caption(
@@ -247,9 +264,11 @@ with st.sidebar:
         )
 
     elif mode == "Live Arduino Mode":
-        st.warning(
-            "Live INA219 mode is not yet verified or enabled."  
+        st.info(
+            "Real INA219 measurements over USB. "
+            "Use only with the ARDUINO_LIVE firmware."
         )
+
     exposed_area_cm2 = st.number_input(
         "Exposed Cathode Surface Area (cm²)",
         min_value=0.1,
@@ -311,13 +330,14 @@ with st.sidebar:
         on_click=start_or_resume,
         
         disabled=(
-            mode == "Live Arduino Mode"
-            or st.session_state.running
+
+            st.session_state.running
             or st.session_state.stopped
         ),
 
         use_container_width=True,
     )
+
 
     st.button(
         "⏸ Pause",
@@ -357,6 +377,7 @@ def consume_arduino_events():
 
     if acquisition is None:
         return
+    bridge = active_arduino_bridge()
 
     events = acquisition.get_pending_events(limit=100)
 
@@ -397,7 +418,7 @@ def consume_arduino_events():
 
         elif event.status != "sample":
 
-            st.session_state.mock_bridge.consume(event)
+            bridge.consume(event)
 
             error_message = (
                 "Arduino acquisition stopped: "
@@ -412,7 +433,7 @@ def consume_arduino_events():
 
             st.session_state.nano_timeout_count = 0
 
-            record = st.session_state.mock_bridge.consume(event)
+            record = bridge.consume(event)
 
             if record is None:
                 continue
@@ -421,8 +442,9 @@ def consume_arduino_events():
                 timestamp_s=record["time_s"],
                 voltage_v=record["voltage_v"],
                 current_a=record["current_ma"] / 1000.0,
-                source="ARDUINO_MOCK",
+                source=record["source"],
             )
+
 
             try:
                 if st.session_state.log_path is None:
@@ -444,6 +466,7 @@ def consume_arduino_events():
 
                 continue
 
+
         # -----------------------------------------
         # STOP SAFELY AFTER A FATAL ERROR
         # -----------------------------------------
@@ -454,7 +477,7 @@ def consume_arduino_events():
 
             release_nano_acquisition()
 
-            st.session_state.mock_bridge.pause()
+            bridge.pause()
 
             st.session_state.running = False
             st.session_state.stopped = True
@@ -471,31 +494,39 @@ refresh_interval = (
     "500ms"
     if (
         st.session_state.running
-        and mode in ("Simulation Mode", "Arduino Mock Mode")
+        and mode in (
+            "Simulation Mode",
+            "Arduino Mock Mode",
+            "Live Arduino Mode",
+        )
     )
     else None
 )
 
+
 @st.fragment(run_every=refresh_interval)
 def live_dashboard():
 
-    # Live sensor measurements remain disabled.
-    if mode == "Live Arduino Mode":
-        st.warning(
-            "Live INA219 measurements are not enabled. "
-            "Electrical verification is required."
-        )
-        return
+ 
 
     # Process Arduino mock measurements received over USB.
-    if mode == "Arduino Mock Mode" and st.session_state.running:
+    if (
+        mode in ("Arduino Mock Mode", "Live Arduino Mode")
+        and st.session_state.running
+    ):
         consume_arduino_events()
+
+
     
-    if mode == "Arduino Mock Mode" and st.session_state.log_error:
+    if (
+        mode in ("Arduino Mock Mode", "Live Arduino Mode")
+        and st.session_state.log_error
+    ):
         st.error(
             f"Arduino connection error: "
             f"{st.session_state.log_error}"
         )
+
 
 
     # Generate Python simulation measurements only in Simulation Mode.
@@ -545,8 +576,8 @@ def live_dashboard():
     
     sample = st.session_state.latest_sample
 
-    if mode == "Arduino Mock Mode":
-        integrator = st.session_state.mock_bridge.processor
+    if mode in ("Arduino Mock Mode", "Live Arduino Mode"):
+        integrator = active_arduino_bridge().processor
     else:
         integrator = st.session_state.integrator
 
@@ -558,8 +589,12 @@ def live_dashboard():
     elif st.session_state.running:
         if mode == "Arduino Mock Mode":
             st.success("● ARDUINO MOCK RUNNING — SYNTHETIC DATA")
+        elif mode == "Live Arduino Mode":
+            st.success("● ARDUINO LIVE — REAL INA219 MEASUREMENTS")
         else:
             st.success("● PYTHON SIMULATION RUNNING")
+
+
 
     elif st.session_state.history:
         st.info("● EXPERIMENT PAUSED")
@@ -581,16 +616,17 @@ def live_dashboard():
 
     # Labels depend on the selected measurement mode.
     voltage_label = (
-        "Mock Bus Voltage"
-        if mode == "Arduino Mock Mode"
+        "INA219 Bus Voltage"
+        if mode in ("Arduino Mock Mode", "Live Arduino Mode")
         else "Voltage"
     )
 
     power_label = (
-        "Mock Bus Power"
-        if mode == "Arduino Mock Mode"
+        "INA219 Bus Power"
+        if mode in ("Arduino Mock Mode", "Live Arduino Mode")
         else "Power"
     )
+
 
     # Create four instrumentation columns.
     col1, col2, col3, col4 = st.columns(4)
@@ -600,6 +636,7 @@ def live_dashboard():
         voltage_label,
         f"{sample.voltage_v:.3f} V",
     )
+    
 
     # Current measurement
     col2.metric(
@@ -627,9 +664,15 @@ def live_dashboard():
     col1, col2 = st.columns(2)
 
     col1.metric(
-        "Theoretical Copper Deposit",
+        "Theoretical Cu Mass (Faraday)",
         f"{integrator.theoretical_mass_mg:.4f} mg",
     )
+    col1.caption(
+        "Calculated from integrated current using "
+        "Faraday's law. This is a theoretical value, "
+        "not directly measured copper mass."
+    )
+    
 
     col2.metric(
         "Recording Time (s)",
@@ -697,9 +740,11 @@ def live_dashboard():
             col1, col2, col3 = st.columns(3)
 
             col1.metric(
-                "Actual Mass Gain",
+                "Mass Gain (Entered Weights)",
                 f"{actual_gain_g * 1000:.3f} mg",
             )
+            
+                
 
             col2.metric(
                 "Theoretical Mass Gain",
@@ -773,10 +818,20 @@ def live_dashboard():
                 key=f"graph_{y_col}",
             )
 
-    st.caption(
-        f"{len(df)} simulated measurements recorded. "
-        "All values are synthetic."
-    )
+    if mode == "Live Arduino Mode":
+        st.caption(
+            f"{len(df)} real INA219 measurements recorded. "
+            "Copper deposition values are theoretical only. "
+            "With the present resistor load, they represent a "
+            "hypothetical copper-equivalent calculation, "
+            "not actual deposited copper."
+        )
+    else:
+        st.caption(
+            f"{len(df)} synthetic measurements recorded."
+        )
+
+
 
     # Sixth graph: final measured/entered mass comparison.
     if (
@@ -825,11 +880,12 @@ def live_dashboard():
         st.download_button(
             label="⬇ Download Measurements (CSV)",
             data=csv_data,
-            file_name="ElectroLab_X_simulation.csv",
+            file_name=f"ElectroLab_X_{mode.replace(' ', '_').lower()}.csv",
             mime="text/csv",
             on_click="ignore",
             key="download_measurements",
         )
+
 
     else:
         st.info("No measurements have been recorded yet.")

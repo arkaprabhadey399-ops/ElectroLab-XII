@@ -8,7 +8,11 @@ from electrolab.serial_reader import SerialEvent
 class ArduinoMockBridge:
     """Prepare validated Arduino mock data for the dashboard."""
 
-    def __init__(self):
+    def __init__(self, source: str = "ARDUINO_MOCK"):
+        if source not in ("ARDUINO_MOCK", "ARDUINO_LIVE"):
+            raise ValueError("Unsupported Arduino source.")
+
+        self.source = source
         self.processor = ArduinoMeasurementProcessor()
         self._first_uptime_ms: int | None = None
         self._previous_uptime_ms: int | None = None
@@ -79,6 +83,7 @@ class ArduinoMockBridge:
             "power_w": processed.bus_power_w,
             "charge_c": processed.charge_c,
             "copper_mg": processed.copper_mg,
-            "source": "ARDUINO_MOCK",
+            "source": self.source,
         }
+
 

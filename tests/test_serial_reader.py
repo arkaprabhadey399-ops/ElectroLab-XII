@@ -137,4 +137,71 @@ def test_untrusted_packet_rejected():
 
 
 
+def live_packet(seq, uptime_ms):
+    packet = json.loads(
+        mock_packet(seq, uptime_ms).decode("utf-8")
+    )
+
+    packet["source"] = "ARDUINO_LIVE"
+    packet["simulated"] = False
+
+    return (json.dumps(packet) + "\n").encode("utf-8")
+
+
+def test_live_packets_are_accepted_in_live_mode():
+    fake = FakeSerial([
+        live_packet(0, 500),
+        live_packet(1, 1000),
+    ])
+
+    reader = NanoSerialReader(
+        connection=fake,
+        expected_source="ARDUINO_LIVE",
+    )
+
+    first = reader.read_event()
+    second = reader.read_event()
+
+    assert first.status == "sample"
+    assert first.continuous is False
+    assert second.status == "sample"
+    assert second.continuous is True
+
+
+def test_mock_mode_rejects_live_packet():
+    reader = NanoSerialReader(
+        connection=FakeSerial([live_packet(0, 500)])
+    )
+
+    assert reader.read_event().status == "invalid"
+
+
+def test_live_mode_rejects_mock_packet():
+    reader = NanoSerialReader(
+        connection=FakeSerial([mock_packet(0, 500)]),
+        expected_source="ARDUINO_LIVE",
+    )
+
+    assert reader.read_event().status == "invalid"
+
+
+def test_live_mode_rejects_incorrect_simulation_flag():
+    packet = json.loads(
+        live_packet(0, 500).decode("utf-8")
+    )
+    packet["simulated"] = True
+
+    fake = FakeSerial([
+        (json.dumps(packet) + "\n").encode("utf-8")
+    ])
+
+    reader = NanoSerialReader(
+        connection=fake,
+        expected_source="ARDUINO_LIVE",
+    )
+
+    assert reader.read_event().status == "invalid"
+
+
+
 

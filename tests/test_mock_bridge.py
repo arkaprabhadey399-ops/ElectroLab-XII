@@ -55,3 +55,17 @@ def test_bridge_preserves_charge_after_pause():
         before["charge_c"]
     )
     assert resumed["time_s"] > before["time_s"]
+
+def test_live_bridge_labels_real_measurements():
+    bridge = ArduinoMockBridge(source="ARDUINO_LIVE")
+
+    first = bridge.consume(make_event(0, 500, False))
+    second = bridge.consume(make_event(1, 1000, True))
+
+    assert first is not None
+    assert second is not None
+    assert first["source"] == "ARDUINO_LIVE"
+    assert second["source"] == "ARDUINO_LIVE"
+    assert second["charge_c"] == pytest.approx(0.225)
+
+    
